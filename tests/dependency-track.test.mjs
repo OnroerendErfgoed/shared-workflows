@@ -442,8 +442,21 @@ test('creates the environment version on its first deployment, marked latest for
   const { targets: t } = await targets(dt, { env: { EVENT: 'workflow_dispatch', ENVIRONMENT: 'prod', REF: '2.0.0' }, commits: { '2.0.0': 'c'.repeat(40) } });
   assert.equal(t[0].issues, true);
   assert.equal(t[0].latest, true);
-  assert.deepEqual(dt.calls.find(([m, p]) => m === 'PUT' && p === '/v1/project')[2],
-    { name: 'demo', version: 'prod', classifier: 'APPLICATION', isLatest: true });
+  const puts = dt.calls.filter(([m, p]) => m === 'PUT' && p === '/v1/project').map(([, , body]) => body);
+  // First the collection "Applications prod", then the app under it
+  assert.deepEqual(puts[0],
+    { name: 'Applications', version: 'prod', classifier: 'APPLICATION', isLatest: true, collectionLogic: 'AGGREGATE_DIRECT_CHILDREN' });
+  const group = Object.entries(dt.projects).find(([, p]) => p.name === 'Applications')[0];
+  assert.deepEqual(puts[1],
+    { name: 'demo', version: 'prod', classifier: 'APPLICATION', isLatest: true, collectionLogic: 'AGGREGATE_DIRECT_CHILDREN', parent: { uuid: group } });
+});
+
+test('creates the app under an existing "Applications <environment>" collection', async () => {
+  const dt = fakeDt({ g1: { name: 'Applications', version: 'test' } });
+  await targets(dt, { env: { EVENT: 'workflow_dispatch', ENVIRONMENT: 'test', REF: '2.0.0' }, commits: { '2.0.0': 'c'.repeat(40) } });
+  const puts = dt.calls.filter(([m, p]) => m === 'PUT' && p === '/v1/project').map(([, , body]) => body);
+  assert.equal(puts.length, 1, 'the collection is not created again');
+  assert.deepEqual(puts[0].parent, { uuid: 'g1' });
 });
 
 test('rejects an unknown environment or ref', async () => {
