@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.0 (2026-11-30)
+
+- `dependency-track.yml`: `<project> <environment>` is created under the collection project `Applications <environment>` (created when missing, the same collection the Wazuh job uses) instead of at the root; a project at the root is moved there on its next run, one with a parent stays where it is. Throwaway PR versions go under `Pull requests open`.
+
 ## 2.2.0 (2026-11-18)
 
 - `changelog-draft.yml`: issues of type `Deploy` are administrative and left out of the changelog, whatever their labels. A PR linked only to a Deploy issue is not listed as unlinked, and sub-issues of a Deploy issue are listed without it as their parent.

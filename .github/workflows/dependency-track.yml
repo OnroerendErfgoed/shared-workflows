@@ -18,6 +18,10 @@ name: Dependency-Track
 #   then scans main/master.
 # - Pull request: scans the PR in a throwaway version pr-<number>, deleted when the job ends.
 #
+# <project> <environment> goes under the collection project "Applications <environment>", a
+# throwaway version under "Pull requests open"; both are created when missing. A project that
+# already has a parent stays where it is (the Wazuh job files services under "Services").
+#
 # Pull requests and prod create or update one GitHub issue per vulnerable library. Every
 # environment sends findings at fail-level to Sentry (with the sentry-dsn secret); pull requests
 # fail instead.
@@ -276,8 +280,15 @@ jobs:
                   throw e;
                 }
                 if (!parent) {
+                  // Under "Applications <environment>", like the upload step (which also moves older ones)
+                  let group = await call('GET', `/v1/project/lookup?${new URLSearchParams({ name: 'Applications', version: environment })}`);
+                  if (!group) {
+                    group = await call('PUT', '/v1/project', { name: 'Applications', version: environment, classifier: 'APPLICATION',
+                      isLatest: environment === 'prod', collectionLogic: 'AGGREGATE_DIRECT_CHILDREN' });
+                  }
                   parent = await call('PUT', '/v1/project',
-                    { name: project, version: environment, classifier: 'APPLICATION', isLatest: environment === 'prod' });
+                    { name: project, version: environment, classifier: 'APPLICATION', isLatest: environment === 'prod',
+                      collectionLogic: 'AGGREGATE_DIRECT_CHILDREN', parent: { uuid: group.uuid } });
                 }
                 const record = { ref, sha, time: new Date().toISOString(), by: process.env.ACTOR, run: process.env.RUN_URL };
                 const current = await properties(parent.uuid);
@@ -753,11 +764,31 @@ jobs:
               q = urllib.parse.urlencode({"name": name, "version": version})
               return call("GET", f"/v1/project/lookup?{q}")
 
+          # The same collections the Wazuh job (ansible, wazuh-dt-sbom) creates and uses
+          COLLECTION = "AGGREGATE_DIRECT_CHILDREN"
+
+          def collection(name, ver):
+              q = urllib.parse.urlencode({"name": name, "version": ver})
+              found = call("GET", f"/v1/project/lookup?{q}")
+              if found:
+                  return found
+              print(f"Creating collection {name} {ver}")
+              return call("PUT", "/v1/project", json.dumps(
+                  {"name": name, "version": ver, "classifier": "APPLICATION", "isLatest": is_latest,
+                   "collectionLogic": COLLECTION}).encode())
+
+          group = collection("Pull requests", "open") if target["throwaway"] else collection("Applications", version)
           parent = lookup(project)
           if not parent:
-              print(f"Creating project {project} {version}")
+              print(f"Creating project {project} {version} under {group['name']} {group['version']}")
               parent = call("PUT", "/v1/project", json.dumps(
-                  {"name": project, "version": version, "classifier": "APPLICATION", "isLatest": is_latest}).encode())
+                  {"name": project, "version": version, "classifier": "APPLICATION", "isLatest": is_latest,
+                   "collectionLogic": COLLECTION, "parent": {"uuid": group["uuid"]}}).encode())
+          elif not (call("GET", f"/v1/project/{parent['uuid']}") or {}).get("parent"):
+              # Created at the root by an older version of this workflow, or by the deploy record
+              print(f"Moving {project} {version} under {group['name']} {group['version']}")
+              parent = call("PATCH", f"/v1/project/{parent['uuid']}", json.dumps(
+                  {"parent": {"uuid": group["uuid"]}, "collectionLogic": COLLECTION}).encode())
 
           def upload(name, bom_file):
               fields = {"projectName": name, "projectVersion": version, "parentName": project,
