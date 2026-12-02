@@ -291,12 +291,11 @@ There is no API key. The job exchanges its GitHub OIDC token for a short-lived D
 | `service-account` | string | `github-ci` | Service account in Dependency-Track. |
 | `timeout-minutes` | number | `30` | Per scan job. |
 
-Permissions: `contents: read`, `id-token: write`, `issues: write`, `packages: read`, `pull-requests: read` (the nightly run checks whether a leftover PR version's PR is closed). Secrets: `sentry-dsn` (optional), the DSN of the shared `dependency-track` project in Sentry, kept as the organization secret `DEPENDENCY_TRACK_SENTRY_DSN`; `sentry-tooling-dsn` (optional), the DSN of the `dependency-track-tooling` project, for failed scans (see below), kept as the organization secret `DEPENDENCY_TRACK_TOOLING_SENTRY_DSN`; `npm-token` (optional), a token for registry.npmjs.org for frontends with private packages there (e.g. `@govflanders`), as in `frontend-tests.yml`:
+Permissions: `contents: read`, `id-token: write`, `issues: write`, `packages: read`, `pull-requests: read` (the nightly run checks whether a leftover PR version's PR is closed). Secrets: `sentry-dsn` (optional), the DSN of the shared `dependency-track` project in Sentry, kept as the organization secret `DEPENDENCY_TRACK_SENTRY_DSN`; `sentry-tooling-dsn` (optional), a separate Sentry project for failed scans (see below); we don't use it, failed scans go to `sentry-dsn`; `npm-token` (optional), a token for registry.npmjs.org for frontends with private packages there (e.g. `@govflanders`), as in `frontend-tests.yml`:
 
 ```yaml
     secrets:
       sentry-dsn: ${{ secrets.DEPENDENCY_TRACK_SENTRY_DSN }}
-      sentry-tooling-dsn: ${{ secrets.DEPENDENCY_TRACK_TOOLING_SENTRY_DSN }}
       npm-token: ${{ secrets.NPM_GOV_FLANDERS }} # only for private npm packages
 ```
 
