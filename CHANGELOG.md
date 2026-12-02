@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.1 (2026-12-02)
+
+- `dependency-track.yml`: the caller template no longer passes `sentry-tooling-dsn`; failed scans go to the regular `sentry-dsn` (the `dependency-track` project). The optional secret stays, for whoever wants a separate project.
+
 ## 2.4.0 (2026-12-02)
 
 - `dependency-track.yml`: a scan outside a pull request that fails before the fail-level check (SBOM, frontend build, Dependency-Track session or upload, score, issues), or a failing plan job, sends one event to Sentry naming the failed step: `<repo> <environment>: Dependency-Track scan failed (<step>)`, one Sentry issue per repository and environment. New optional secret `sentry-tooling-dsn` (organization secret `DEPENDENCY_TRACK_TOOLING_SENTRY_DSN`, the `dependency-track-tooling` project); without it the event goes to `sentry-dsn`. Every step of the workflow now has an id.
