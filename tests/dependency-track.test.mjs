@@ -8,6 +8,8 @@ const issuesScript = extractScript('dependency-track.yml', 'issues');
 const sentryScript = extractScript('dependency-track.yml', 'sentry');
 const frontendScript = extractScript('dependency-track.yml', 'frontend-sbom');
 const targetsScript = extractScript('dependency-track.yml', 'targets');
+const scanFailureScript = extractScript('dependency-track.yml', 'scan-failure-alert');
+const planFailureScript = extractScript('dependency-track.yml', 'plan-failure-alert');
 
 // Impact 5, exposure 3: Risicoscore = 5 x (CVSS weight + exploitability + 3).
 const SCORE_ENV = { ICR_B: '5', ICR_I: '2', ICR_C: '1', EXPOSURE: '3', EPSS_THRESHOLD: '0.1' };
@@ -302,6 +304,75 @@ test('sends nothing without a DSN or without findings at fail-level', async () =
 test('rejects a malformed DSN without printing it', async () => {
   await assert.rejects(sentry({ SENTRY_DSN: 'https://sentry.example.be/7' }), /must look like https:\/\/<key>@<host>/);
   await assert.rejects(sentry({ SENTRY_DSN: 'abc123' }), (e) => e.message === 'sentry-dsn is not a URL');
+});
+
+const FAILURE_ENV = {
+  SENTRY_DSN: 'https://abc123@sentry.example.be/9',
+  REPOSITORY: 'OnroerendErfgoed/demo',
+  ENVIRONMENT: 'dev',
+  REF_NAME: 'dev (1.4.2 at abcdef1)',
+  VERSION: '1.4.2',
+  RUN_URL: 'https://github.com/o/r/actions/runs/1',
+  STEPS: JSON.stringify({
+    checkout: { outcome: 'success', conclusion: 'success', outputs: {} },
+    version: { outcome: 'success', conclusion: 'success', outputs: { version: '1.4.2' } },
+    'backend-sbom': { outcome: 'success', conclusion: 'success', outputs: {} },
+    'frontend-builds': { outcome: 'failure', conclusion: 'failure', outputs: {} },
+    'frontend-sbom': { outcome: 'skipped', conclusion: 'skipped', outputs: {} },
+  }),
+};
+
+async function scanFailure(env = {}, script = scanFailureScript) {
+  const dir = makeRepo({ 'README.md': '' });
+  const result = await runScript(script, { dir, github: mockGithub(), env: { ...FAILURE_ENV, ...env } });
+  const sent = result.outputs.send === 'true';
+  return {
+    ...result,
+    url: sent ? read(dir, 'scan-failure.url') : null,
+    envelope: sent ? read(dir, 'scan-failure.envelope').trimEnd().split('\n').map((line) => JSON.parse(line)) : null,
+  };
+}
+
+test('reports a failed scan to Sentry, naming the step that failed', async () => {
+  const { outputs, failures, url, envelope, secrets } = await scanFailure();
+  assert.deepEqual(failures, []);
+  assert.equal(outputs.send, 'true');
+  assert.equal(url, 'https://sentry.example.be/api/9/envelope/?sentry_key=abc123&sentry_version=7');
+  assert.deepEqual(secrets, ['abc123']);
+  const [header, item, event] = envelope;
+  assert.equal(header.event_id, event.event_id);
+  assert.deepEqual(item, { type: 'event' });
+  assert.equal(event.level, 'error');
+  assert.equal(event.message.formatted, 'OnroerendErfgoed/demo dev: Dependency-Track scan failed (Frontend builds)');
+  assert.deepEqual(event.fingerprint, ['dependency-track-scan-failed', 'OnroerendErfgoed/demo', 'dev']);
+  assert.equal(event.environment, 'dev');
+  assert.equal(event.release, '1.4.2');
+  assert.deepEqual(event.tags, { repository: 'OnroerendErfgoed/demo', kind: 'scan-failed', step: 'Frontend builds' });
+  assert.deepEqual(event.contexts.dependency_track.failed_steps, ['Frontend builds']);
+  assert.equal(event.contexts.dependency_track.run, 'https://github.com/o/r/actions/runs/1');
+});
+
+test('reports a failed plan for every environment, with an unnamed step as unknown', async () => {
+  const { envelope } = await scanFailure({
+    ENVIRONMENT: 'all', REF_NAME: '', VERSION: '',
+    STEPS: JSON.stringify({ 'dt-session': { outcome: 'success' }, targets: { outcome: 'success' } }),
+  }, planFailureScript);
+  const event = envelope[2];
+  assert.equal(event.message.formatted, 'OnroerendErfgoed/demo all: Dependency-Track scan failed (unknown step)');
+  assert.equal(event.release, undefined);
+  assert.equal(event.contexts.dependency_track.scanned, undefined);
+  assert.equal(event.tags.step, 'unknown');
+});
+
+test('warns instead of failing when no DSN is passed for a failed scan', async () => {
+  const { outputs, failures, warnings } = await scanFailure({ SENTRY_DSN: '' });
+  assert.equal(outputs.send, 'false');
+  assert.deepEqual(failures, []);
+  assert.match(warnings[0], /not reported to Sentry/);
+});
+
+test('the plan and scan jobs share one failure script', () => {
+  assert.equal(planFailureScript, scanFailureScript);
 });
 
 async function frontendSbom(files, index) {
