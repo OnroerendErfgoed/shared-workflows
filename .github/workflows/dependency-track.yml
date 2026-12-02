@@ -25,6 +25,9 @@ name: Dependency-Track
 # Pull requests and prod create or update one GitHub issue per vulnerable library. Every
 # environment sends findings at fail-level to Sentry (with the sentry-dsn secret); pull requests
 # fail instead.
+# A scan outside a pull request that fails before it is scored (SBOM, build, upload, ...) sends
+# one event to Sentry too (sentry-tooling-dsn, or sentry-dsn), so an environment never goes
+# unchecked in silence.
 #
 # No API key: the job exchanges its GitHub OIDC token for a short-lived Dependency-Track session
 # (workload identity federation, Dependency-Track 5.2+); see the README for the server setup.
@@ -139,6 +142,11 @@ on:
       npm-token:
         description: Token for registry.npmjs.org, for private packages there (e.g. @govflanders).
         required: false
+      sentry-tooling-dsn:
+        description: >-
+          DSN of the Sentry project for failed scans (dependency-track-tooling). Without it, failed
+          scans go to sentry-dsn.
+        required: false
 
 permissions: {}
 
@@ -165,6 +173,7 @@ jobs:
 
     steps:
       - name: Dependency-Track session
+        id: dt-session
         env:
           PROVIDER: ${{ inputs.workload-identity-provider }}
           SERVICE_ACCOUNT: ${{ inputs.service-account }}
@@ -348,6 +357,113 @@ jobs:
             for (const t of targets) core.info(`${t.environment}: ${t.checkout || 'the ref of the event'}`);
             core.setOutput('targets', JSON.stringify(targets));
 
+      # A run that fails here scans nothing at all: report it (not for pull requests, which show
+      # the failure themselves). Same script as Scan failure alert in the scan job.
+      - name: Plan failure alert
+        id: plan-failure-alert
+        if: ${{ failure() && github.event_name != 'pull_request' }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          SENTRY_DSN: ${{ secrets.sentry-tooling-dsn || secrets.sentry-dsn }}
+          STEPS: ${{ toJSON(steps) }}
+          REPOSITORY: ${{ github.repository }}
+          ENVIRONMENT: ${{ inputs.environment || 'all' }}
+          REF_NAME: ""
+          VERSION: ""
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const fs = require('fs');
+            const crypto = require('crypto');
+            const temp = process.env.RUNNER_TEMP;
+            core.setOutput('send', 'false');
+            if (!process.env.SENTRY_DSN) {
+              core.warning('No sentry-tooling-dsn or sentry-dsn secret: the failed scan is not reported to Sentry');
+              return;
+            }
+
+            // The steps context only has steps with an id; every step of plan and scan has one.
+            const STEP_NAMES = {
+              'dt-session': 'Dependency-Track session',
+              targets: 'Targets',
+              checkout: 'Checkout',
+              'setup-uv': 'Set up uv',
+              version: 'App version',
+              'backend-sbom': 'Backend SBOM',
+              'setup-node': 'Set up Node',
+              syft: 'Download syft',
+              'frontend-builds': 'Frontend builds',
+              'frontend-sbom': 'Frontend SBOM',
+              upload: 'Upload and analyse',
+              score: 'Risk score',
+              issues: 'Issues',
+              sentry: 'Sentry alert',
+            };
+            const steps = JSON.parse(process.env.STEPS || '{}');
+            const failed = Object.entries(steps).filter(([, s]) => s.outcome === 'failure').map(([id]) => STEP_NAMES[id] || id);
+            const where = failed.length ? failed.join(', ') : 'unknown step';
+
+            let dsn;
+            try {
+              dsn = new URL(process.env.SENTRY_DSN);
+            } catch {
+              throw new Error('sentry-dsn is not a URL');
+            }
+            const path = dsn.pathname.match(/^(.*)\/(\d+)\/?$/);
+            if (!dsn.username || !path) throw new Error('sentry-dsn must look like https://<key>@<host>/<project id>');
+            core.setSecret(dsn.username);
+            const endpoint = `${dsn.protocol}//${dsn.host}${path[1]}/api/${path[2]}/envelope/` +
+              `?sentry_key=${dsn.username}&sentry_version=7`;
+
+            const eventId = crypto.randomUUID().replace(/-/g, '');
+            const event = {
+              event_id: eventId,
+              timestamp: Date.now() / 1000,
+              platform: 'other',
+              logger: 'dependency-track',
+              level: 'error',
+              message: {
+                formatted: `${process.env.REPOSITORY} ${process.env.ENVIRONMENT}: Dependency-Track scan failed (${where})`,
+              },
+              fingerprint: ['dependency-track-scan-failed', process.env.REPOSITORY, process.env.ENVIRONMENT],
+              environment: process.env.ENVIRONMENT,
+              release: process.env.VERSION || undefined,
+              tags: {
+                repository: process.env.REPOSITORY,
+                kind: 'scan-failed',
+                step: failed[0] || 'unknown',
+              },
+              contexts: {
+                dependency_track: {
+                  type: 'default',
+                  failed_steps: failed,
+                  scanned: process.env.REF_NAME || undefined,
+                  run: process.env.RUN_URL,
+                },
+              },
+            };
+            const envelope = [
+              { event_id: eventId, sent_at: new Date().toISOString() },
+              { type: 'event' },
+              event,
+            ].map((part) => JSON.stringify(part)).join('\n');
+            fs.writeFileSync(`${temp}/scan-failure.envelope`, `${envelope}\n`);
+            fs.writeFileSync(`${temp}/scan-failure.url`, endpoint);
+            core.setOutput('send', 'true');
+            console.log(`Sentry: ${event.message.formatted}`);
+
+      - name: Send the failure to Sentry
+        if: ${{ failure() && steps.plan-failure-alert.outputs.send == 'true' }}
+        run: |
+          if response=$(curl -sS --fail-with-body --max-time 30 \
+            -H 'Content-Type: application/x-sentry-envelope' \
+            --data-binary "@$RUNNER_TEMP/scan-failure.envelope" \
+            --url "$(cat "$RUNNER_TEMP/scan-failure.url")" 2>&1); then
+            echo "Sent to Sentry: $response"
+          else
+            echo "::error::Sending the failure to Sentry failed: $response"
+          fi
+
   scan:
     needs: plan
     name: scan (${{ matrix.target.environment }})
@@ -378,11 +494,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
         with:
           ref: ${{ matrix.target.checkout }}
           persist-credentials: false
 
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        id: setup-uv
 
       # The app version declared in pyproject.toml, for the deploy record and the Sentry release.
       - name: App version
@@ -400,6 +518,7 @@ jobs:
           echo "Project: $PROJECT $ENVIRONMENT, app version ${version:-unknown}"
 
       - name: Backend SBOM
+        id: backend-sbom
         working-directory: ${{ inputs.backend-directory }}
         env:
           SBOM_SOURCE: ${{ inputs.sbom-source }}
@@ -429,6 +548,7 @@ jobs:
           echo "Backend SBOM from $SBOM_SOURCE: $(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1])).get("components", [])))' "$BOM") components"
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        id: setup-node
         if: inputs.frontend-directories != ''
         with:
           node-version: ${{ inputs.node-version }}
@@ -447,6 +567,7 @@ jobs:
       # As in frontend-tests.yml, the registry settings go in a user-level .npmrc that only exists
       # during the installs and refers to the token as ${...}; it also hides the runner's ~/.npmrc.
       - name: Frontend builds
+        id: frontend-builds
         if: inputs.frontend-directories != ''
         env:
           SYFT: ${{ steps.syft.outputs.cmd }}
@@ -688,6 +809,7 @@ jobs:
             console.log(`Frontend SBOM: ${bom.components.length} components`);
 
       - name: Dependency-Track session
+        id: dt-session
         env:
           PROVIDER: ${{ inputs.workload-identity-provider }}
           SERVICE_ACCOUNT: ${{ inputs.service-account }}
@@ -716,6 +838,7 @@ jobs:
       # the server SBOMs of the environment can be scored the same way) and, after a deploy,
       # completes the deploy record with the app version and the description.
       - name: Upload and analyse
+        id: upload
         env:
           TARGET: ${{ toJSON(matrix.target) }}
           APP_VERSION: ${{ steps.version.outputs.version }}
@@ -1242,6 +1365,114 @@ jobs:
             echo "Sent to Sentry: $response"
           else
             echo "::error::Sending the alert to Sentry failed: $response"
+          fi
+
+      # A scan that broke off (SBOM, build, upload, scoring, issues) leaves the environment
+      # unchecked: one Sentry event per repository and environment, in the tooling project
+      # (sentry-tooling-dsn; sentry-dsn when it is not passed). Not for pull requests, which fail
+      # visibly. A failure on fail-level comes later (Check fail level) and is not reported here.
+      - name: Scan failure alert
+        id: scan-failure-alert
+        if: ${{ failure() && !matrix.target.throwaway }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          SENTRY_DSN: ${{ secrets.sentry-tooling-dsn || secrets.sentry-dsn }}
+          STEPS: ${{ toJSON(steps) }}
+          REPOSITORY: ${{ github.repository }}
+          REF_NAME: ${{ matrix.target.label }}
+          VERSION: ${{ steps.version.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const fs = require('fs');
+            const crypto = require('crypto');
+            const temp = process.env.RUNNER_TEMP;
+            core.setOutput('send', 'false');
+            if (!process.env.SENTRY_DSN) {
+              core.warning('No sentry-tooling-dsn or sentry-dsn secret: the failed scan is not reported to Sentry');
+              return;
+            }
+
+            // The steps context only has steps with an id; every step of plan and scan has one.
+            const STEP_NAMES = {
+              'dt-session': 'Dependency-Track session',
+              targets: 'Targets',
+              checkout: 'Checkout',
+              'setup-uv': 'Set up uv',
+              version: 'App version',
+              'backend-sbom': 'Backend SBOM',
+              'setup-node': 'Set up Node',
+              syft: 'Download syft',
+              'frontend-builds': 'Frontend builds',
+              'frontend-sbom': 'Frontend SBOM',
+              upload: 'Upload and analyse',
+              score: 'Risk score',
+              issues: 'Issues',
+              sentry: 'Sentry alert',
+            };
+            const steps = JSON.parse(process.env.STEPS || '{}');
+            const failed = Object.entries(steps).filter(([, s]) => s.outcome === 'failure').map(([id]) => STEP_NAMES[id] || id);
+            const where = failed.length ? failed.join(', ') : 'unknown step';
+
+            let dsn;
+            try {
+              dsn = new URL(process.env.SENTRY_DSN);
+            } catch {
+              throw new Error('sentry-dsn is not a URL');
+            }
+            const path = dsn.pathname.match(/^(.*)\/(\d+)\/?$/);
+            if (!dsn.username || !path) throw new Error('sentry-dsn must look like https://<key>@<host>/<project id>');
+            core.setSecret(dsn.username);
+            const endpoint = `${dsn.protocol}//${dsn.host}${path[1]}/api/${path[2]}/envelope/` +
+              `?sentry_key=${dsn.username}&sentry_version=7`;
+
+            const eventId = crypto.randomUUID().replace(/-/g, '');
+            const event = {
+              event_id: eventId,
+              timestamp: Date.now() / 1000,
+              platform: 'other',
+              logger: 'dependency-track',
+              level: 'error',
+              message: {
+                formatted: `${process.env.REPOSITORY} ${process.env.ENVIRONMENT}: Dependency-Track scan failed (${where})`,
+              },
+              fingerprint: ['dependency-track-scan-failed', process.env.REPOSITORY, process.env.ENVIRONMENT],
+              environment: process.env.ENVIRONMENT,
+              release: process.env.VERSION || undefined,
+              tags: {
+                repository: process.env.REPOSITORY,
+                kind: 'scan-failed',
+                step: failed[0] || 'unknown',
+              },
+              contexts: {
+                dependency_track: {
+                  type: 'default',
+                  failed_steps: failed,
+                  scanned: process.env.REF_NAME || undefined,
+                  run: process.env.RUN_URL,
+                },
+              },
+            };
+            const envelope = [
+              { event_id: eventId, sent_at: new Date().toISOString() },
+              { type: 'event' },
+              event,
+            ].map((part) => JSON.stringify(part)).join('\n');
+            fs.writeFileSync(`${temp}/scan-failure.envelope`, `${envelope}\n`);
+            fs.writeFileSync(`${temp}/scan-failure.url`, endpoint);
+            core.setOutput('send', 'true');
+            console.log(`Sentry: ${event.message.formatted}`);
+
+      - name: Send the failure to Sentry
+        if: ${{ failure() && steps.scan-failure-alert.outputs.send == 'true' }}
+        run: |
+          if response=$(curl -sS --fail-with-body --max-time 30 \
+            -H 'Content-Type: application/x-sentry-envelope' \
+            --data-binary "@$RUNNER_TEMP/scan-failure.envelope" \
+            --url "$(cat "$RUNNER_TEMP/scan-failure.url")" 2>&1); then
+            echo "Sent to Sentry: $response"
+          else
+            echo "::error::Sending the failure to Sentry failed: $response"
           fi
 
       # Also when the job failed or was cancelled (a new push to the PR); a version that is left

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.0 (2026-12-02)
+
+- `dependency-track.yml`: a scan outside a pull request that fails before the fail-level check (SBOM, frontend build, Dependency-Track session or upload, score, issues), or a failing plan job, sends one event to Sentry naming the failed step: `<repo> <environment>: Dependency-Track scan failed (<step>)`, one Sentry issue per repository and environment. New optional secret `sentry-tooling-dsn` (organization secret `DEPENDENCY_TRACK_TOOLING_SENTRY_DSN`, the `dependency-track-tooling` project); without it the event goes to `sentry-dsn`. Every step of the workflow now has an id.
+
 ## 2.3.0 (2026-11-30)
 
 - `dependency-track.yml`: `<project> <environment>` is created under the collection project `Applications <environment>` (created when missing, the same collection the Wazuh job uses) instead of at the root; a project at the root is moved there on its next run, one with a parent stays where it is. Throwaway PR versions go under `Pull requests open`.
