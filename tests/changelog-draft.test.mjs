@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { extractScript, makeRepo, mockGithub, read, runScript } from './harness.mjs';
 
 const script = extractScript('changelog-draft.yml', 'prepare');
-const pullRequest = { number: 99, title: 'release 1.3.0', base: { ref: 'master' } };
+const pullRequest = { number: 99, title: 'release 1.3.0', base: { ref: 'master' }, head: { ref: 'develop' } };
 
 const RST_CHANGELOG = '1.2.0 (01-06-2026)\n------------------\n\n- Vorige release (#1)\n';
 
@@ -53,10 +53,6 @@ const EXPECTED_SECTIONS = [
   '',
   '- API endpoint verwijderd (#10)',
   '',
-  '🔒 Security',
-  '',
-  '- XSS in zoekveld (#18)',
-  '',
   '🐛 Bugs',
   '',
   '- Fout bij opslaan (#11)',
@@ -72,6 +68,10 @@ const EXPECTED_SECTIONS = [
   '',
   '- Upgrade Python (#13)',
   '- Docs bijwerken (#14)',
+  '',
+  '🔒 Security',
+  '',
+  '- XSS in zoekveld (#18)',
 ].join('\n');
 
 const DATE = /\d{2}-\d{2}-\d{4}/;
@@ -117,8 +117,8 @@ test('uses markdown headings one level deeper for categories in a markdown chang
 
   assert.deepEqual(failures, []);
   const changelog = read(dir, 'CHANGELOG.md');
-  assert.match(changelog, /^# Changelog\n\n## 1\.3\.0 \(\d{2}-\d{2}-\d{4}\)\n\n### 💥 Breaking changes\n\n- API endpoint verwijderd \(#10\)\n\n### 🔒 Security\n\n- XSS in zoekveld \(#18\)\n\n### 🐛 Bugs\n/);
-  assert.match(changelog, /- Docs bijwerken \(#14\)\n\n## 1\.2\.0/);
+  assert.match(changelog, /^# Changelog\n\n## 1\.3\.0 \(\d{2}-\d{2}-\d{4}\)\n\n### 💥 Breaking changes\n\n- API endpoint verwijderd \(#10\)\n\n### 🐛 Bugs\n/);
+  assert.match(changelog, /- Docs bijwerken \(#14\)\n\n### 🔒 Security\n\n- XSS in zoekveld \(#18\)\n\n## 1\.2\.0/);
 });
 
 test('updates only the changelog given in changelog-path', async () => {
@@ -149,7 +149,7 @@ test('redrafts a markdown section that is the last one in the file', async () =>
   assert.deepEqual(failures, []);
   const changelog = read(dir, 'CHANGELOG.md');
   assert.match(changelog, /^# Changelog\n\n## 1\.3\.0 \(\d{2}-\d{2}-\d{4}\)\n\n### 💥 Breaking changes\n/);
-  assert.match(changelog, /- Docs bijwerken \(#14\)\n$/);
+  assert.match(changelog, /- XSS in zoekveld \(#18\)\n$/);
   assert.doesNotMatch(changelog, /Eerste draft|20-10-2026/);
   assert.equal(changelog.match(/## 1\.3\.0/g).length, 1);
 });
@@ -163,6 +163,45 @@ test('reports an unchanged changelog when a redraft gives the same section', asy
   assert.deepEqual(failures, []);
   assert.equal(read(dir, 'CHANGES.rst'), first);
   assert.match(read(dir, 'release-comment.md'), /\*\*Changelog updated:\*\* _none \(no changelog found, or unchanged\)_/);
+});
+
+test('keeps a section edited by hand and says so in the PR comment', async () => {
+  const edited = `1.3.0 (20-10-2026)\n------------------\n\n- Met de hand herschreven (#2)\n\n${RST_CHANGELOG}`;
+  const dir = makeRepo({ 'CHANGES.rst': edited, 'pyproject.toml': '[project]\nname = "demo"\nversion = "1.2.0"\n' });
+  const gh = github();
+  const hand = mockGithub({ lastCommitAuthor: 'collega' });
+  gh.rest.repos.listCommits = hand.rest.repos.listCommits;
+  const { failures } = await runScript(script, { dir, github: gh, pullRequest });
+
+  assert.deepEqual(failures, []);
+  assert.equal(read(dir, 'CHANGES.rst'), edited);
+  assert.match(read(dir, 'pyproject.toml'), /version = "1\.3\.0"/); // still bumped
+  assert.deepEqual(hand.calls.listCommits, [{ owner: 'OnroerendErfgoed', repo: 'demo', sha: 'develop', path: 'CHANGES.rst', per_page: 1 }]);
+  const comment = read(dir, 'release-comment.md');
+  assert.match(comment, /XSS in zoekveld \(#18\)/); // current issue list
+  assert.match(comment, /\*\*Edited by hand, not redrafted:\*\* `CHANGES\.rst`\. .*delete the 1\.3\.0 section/);
+});
+
+test('keeps the section when the last commit of the changelog cannot be looked up', async () => {
+  const edited = `1.3.0 (20-10-2026)\n------------------\n\n- Eerste draft (#2)\n`;
+  const dir = makeRepo({ 'CHANGES.rst': edited });
+  const gh = github();
+  gh.rest.repos.listCommits = mockGithub({ lastCommitAuthor: new Error('Bad credentials') }).rest.repos.listCommits;
+  const { failures, warnings } = await runScript(script, { dir, github: gh, pullRequest });
+
+  assert.deepEqual(failures, []);
+  assert.deepEqual(warnings, ['Could not look up the last commit of CHANGES.rst, treating it as edited by hand: Bad credentials']);
+  assert.equal(read(dir, 'CHANGES.rst'), edited);
+});
+
+test('does not look up commits for a changelog without a section for the version', async () => {
+  const dir = makeRepo({ 'CHANGES.rst': RST_CHANGELOG });
+  const gh = github();
+  const { failures } = await runScript(script, { dir, github: gh, pullRequest });
+
+  assert.deepEqual(failures, []);
+  assert.deepEqual(gh.calls.listCommits, []);
+  assert.match(read(dir, 'CHANGES.rst'), /^1\.3\.0/);
 });
 
 test('leaves an older, released section of the version alone', async () => {

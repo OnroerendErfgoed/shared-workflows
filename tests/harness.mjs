@@ -47,13 +47,15 @@ export const read = (dir, file) => fs.readFileSync(path.join(dir, file), 'utf8')
 // that are not in it have no parent. parentLookupError makes the parent queries fail.
 // repoIssues are listed by listForRepo calls without a milestone; existingLabels make
 // createLabel answer 422.
+// lastCommitAuthor is the author of the last commit listCommits returns for a path: 'bot'
+// (github-actions[bot]), a login, null for no commits, or an Error to throw.
 export function mockGithub({
   milestones = [], milestoneIssues = [], mergedPrs = [], issues = {}, releases = [], issueNodes = {}, parentLookupError,
-  repoIssues = [], existingLabels = [],
+  repoIssues = [], existingLabels = [], lastCommitAuthor = 'bot',
 } = {}) {
   const calls = {
     createRelease: [], updateRelease: [], createIssue: [], updateIssue: [], createComment: [], createLabel: [], listForRepo: [],
-    addLabels: [],
+    addLabels: [], listCommits: [],
   };
   let nextIssue = 100;
   const toNode = (id) => {
@@ -128,6 +130,19 @@ export function mockGithub({
         },
       },
       repos: {
+        listCommits: async (params) => {
+          calls.listCommits.push(params);
+          if (lastCommitAuthor instanceof Error) throw lastCommitAuthor;
+          if (lastCommitAuthor === null) return { data: [] };
+          const bot = lastCommitAuthor === 'bot';
+          return { data: [{
+            author: { login: bot ? 'github-actions[bot]' : lastCommitAuthor },
+            commit: { author: {
+              name: bot ? 'github-actions[bot]' : lastCommitAuthor,
+              email: bot ? '41898282+github-actions[bot]@users.noreply.github.com' : `${lastCommitAuthor}@example.com`,
+            } },
+          }] };
+        },
         listReleases: async () => releases,
         createRelease: async (release) => {
           calls.createRelease.push(release);

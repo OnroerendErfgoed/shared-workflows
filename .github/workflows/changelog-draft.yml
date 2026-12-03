@@ -5,8 +5,9 @@ name: Changelog draft
 #  1. bumps the version in pyproject.toml (+ uv.lock), package.json (+ package-lock.json),
 #     the Sphinx docs' conf.py (version, release) and CITATION.cff (version, date-released)
 #  2. prepends a "x.y.z (DD-MM-YYYY)" section to the changelog, with the issues resolved in this
-#     release grouped as 💥 Breaking changes / 🔒 Security / 🐛 Bugs / ✨ Features /
-#     🧹 Other; on a later run (new commits on the PR, or a re-run) that section is redrafted
+#     release grouped as 💥 Breaking changes / 🐛 Bugs / ✨ Features / 🧹 Other /
+#     🔒 Security; on a later run (new commits on the PR, or a re-run) that section is redrafted,
+#     unless the changelog was last changed by hand
 #  3. commits that to the PR branch and posts (or updates) the list as a PR comment
 #
 # Issues are collected from:
@@ -20,6 +21,7 @@ name: Changelog draft
 #  - 🐛 Bugs: issue type Bug, or label "bug" / "fix"
 #  - ✨ Features: issue type Feature or Collection, or label "enhancement" / "feature"
 #  - 🧹 Other: everything else
+# The changelog shows them in the order above, except 🔒 Security, which comes last.
 # Issues of type Deploy are administrative and left out.
 #
 # The changelog is CHANGES / CHANGELOG / HISTORY (.rst, .md or .txt), found at the shallowest
@@ -144,6 +146,10 @@ jobs:
               return CATEGORIES.find((c) => c.types.includes(type) || c.labels.some((l) => labels.includes(l)))
                 || CATEGORIES[CATEGORIES.length - 1];
             };
+            // Shown in this order: security fixes last. They are matched second, so an issue labelled
+            // bug and security is listed under Security.
+            const SECURITY = CATEGORIES.find((c) => c.title === '🔒 Security');
+            const SHOWN_CATEGORIES = [...CATEGORIES.filter((c) => c !== SECURITY), SECURITY];
             // "#12", or "owner/repo#12" for a parent issue in another repository.
             const entry = (issue) => {
               const ref = issue.repo && issue.repo !== repoFullName ? `${issue.repo}#${issue.number}` : `#${issue.number}`;
@@ -154,7 +160,7 @@ jobs:
             // reStructuredText needs blank lines around a nested list.
             const renderSections = (groups, headingPrefix, rst = false) => {
               const lines = [];
-              for (const category of CATEGORIES) {
+              for (const category of SHOWN_CATEGORIES) {
                 const items = groups.filter((group) => categoryOf(group.issue) === category);
                 if (!items.length) continue;
                 if (lines.length) lines.push('');
@@ -443,16 +449,37 @@ jobs:
               core.setFailed(`Changelog not found: ${missing.join(', ')}`);
               return;
             }
+            // True when the last commit on the PR branch that changed the file is a release commit of
+            // this workflow (committed as github-actions[bot], also with a RELEASE_TOKEN).
+            const BOT_EMAIL = '41898282+github-actions[bot]@users.noreply.github.com';
+            const lastChangedByBot = async (file) => {
+              try {
+                const { data } = await github.rest.repos.listCommits({ owner, repo, sha: pr.head.ref, path: file, per_page: 1 });
+                const last = data[0];
+                return Boolean(last) && (last.commit.author.email === BOT_EMAIL || (last.author && last.author.login === 'github-actions[bot]'));
+              } catch (error) {
+                core.warning(`Could not look up the last commit of ${file}, treating it as edited by hand: ${error.message}`);
+                return false;
+              }
+            };
+
             const updatedChangelogs = [];
+            const handEditedChangelogs = [];
             for (const file of changelogs) {
               const lines = fs.readFileSync(file, 'utf8').split('\n');
               const style = headingStyle(file, lines);
               const headings = lines.map((_, i) => i).filter((i) => headingVersion(lines, i, style));
               // A section for this version written by an earlier run is redrafted, so issues added
               // since then are listed. Only the newest section: an older one is a released version.
+              // A section edited by hand since the last run (or written by hand) is kept.
               const existing = headings.find((i) => headingVersion(lines, i, style) === version);
               if (existing !== undefined && existing !== headings[0]) {
                 core.warning(`${file}: ${version} is not the newest section, left alone.`);
+                continue;
+              }
+              if (existing !== undefined && !(await lastChangedByBot(file))) {
+                core.info(`${file}: last changed by hand, the ${version} section is kept.`);
+                handEditedChangelogs.push(file);
                 continue;
               }
 
@@ -515,6 +542,13 @@ jobs:
               `**Version bumped in:** ${bumped.length ? bumped.map((f) => `\`${f}\``).join(', ') : '_no version files found_'}`,
               `**Changelog updated:** ${updatedChangelogs.length ? updatedChangelogs.map((f) => `\`${f}\``).join(', ') : `_none (no changelog found, or unchanged)_`}`,
             );
+            if (handEditedChangelogs.length) {
+              comment.push(
+                '',
+                `**Edited by hand, not redrafted:** ${handEditedChangelogs.map((f) => `\`${f}\``).join(', ')}. `
+                  + `Add missing issues from the list above by hand, or delete the ${version} section to redraft it.`,
+              );
+            }
             fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'release-comment.md'), comment.join('\n'));
 
       - name: Commit and push
