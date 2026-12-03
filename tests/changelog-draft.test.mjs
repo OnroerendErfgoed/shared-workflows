@@ -132,12 +132,46 @@ test('updates only the changelog given in changelog-path', async () => {
   assert.equal(read(dir, 'CHANGES.txt'), RST_CHANGELOG);
 });
 
-test('leaves the changelog alone when the version is already present', async () => {
-  const existing = '1.3.0 (20-10-2026)\n------------------\n\n- Al klaar (#2)\n';
-  const dir = makeRepo({ 'CHANGES.rst': existing });
+test('redrafts the section of the version when it is the newest one', async () => {
+  const dir = makeRepo({ 'CHANGES.rst': `1.3.0 (20-10-2026)\n------------------\n\n- Eerste draft (#2)\n\n${RST_CHANGELOG}` });
   const { failures } = await runScript(script, { dir, github: github(), pullRequest });
 
   assert.deepEqual(failures, []);
+  const changelog = read(dir, 'CHANGES.rst').replace(DATE, 'DATE');
+  assert.equal(changelog, `1.3.0 (DATE)\n------------------\n\n${EXPECTED_SECTIONS}\n\n${RST_CHANGELOG}`);
+  assert.match(read(dir, 'release-comment.md'), /\*\*Changelog updated:\*\* `CHANGES\.rst`/);
+});
+
+test('redrafts a markdown section that is the last one in the file', async () => {
+  const dir = makeRepo({ 'CHANGELOG.md': '# Changelog\n\n## 1.3.0 (20-10-2026)\n\n### 🧹 Other\n\n- Eerste draft (#2)\n' });
+  const { failures } = await runScript(script, { dir, github: github(), pullRequest });
+
+  assert.deepEqual(failures, []);
+  const changelog = read(dir, 'CHANGELOG.md');
+  assert.match(changelog, /^# Changelog\n\n## 1\.3\.0 \(\d{2}-\d{2}-\d{4}\)\n\n### 💥 Breaking changes\n/);
+  assert.match(changelog, /- Docs bijwerken \(#14\)\n$/);
+  assert.doesNotMatch(changelog, /Eerste draft|20-10-2026/);
+  assert.equal(changelog.match(/## 1\.3\.0/g).length, 1);
+});
+
+test('reports an unchanged changelog when a redraft gives the same section', async () => {
+  const dir = makeRepo({ 'CHANGES.rst': RST_CHANGELOG });
+  await runScript(script, { dir, github: github(), pullRequest });
+  const first = read(dir, 'CHANGES.rst');
+  const { failures } = await runScript(script, { dir, github: github(), pullRequest });
+
+  assert.deepEqual(failures, []);
+  assert.equal(read(dir, 'CHANGES.rst'), first);
+  assert.match(read(dir, 'release-comment.md'), /\*\*Changelog updated:\*\* _none \(no changelog found, or unchanged\)_/);
+});
+
+test('leaves an older, released section of the version alone', async () => {
+  const existing = `1.4.0 (01-11-2026)\n------------------\n\n- Nieuwer (#3)\n\n1.3.0 (20-10-2026)\n------------------\n\n- Al uitgebracht (#2)\n`;
+  const dir = makeRepo({ 'CHANGES.rst': existing });
+  const { failures, warnings } = await runScript(script, { dir, github: github(), pullRequest });
+
+  assert.deepEqual(failures, []);
+  assert.deepEqual(warnings, ['CHANGES.rst: 1.3.0 is not the newest section, left alone.']);
   assert.equal(read(dir, 'CHANGES.rst'), existing);
 });
 

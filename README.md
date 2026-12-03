@@ -115,12 +115,14 @@ Permissions: `contents: read`, `packages: read`.
 
 ## `changelog-draft.yml`
 
-Runs for open pull requests from `develop` (see `source-branch`) titled `release x.y.z`, when they are opened, reopened, or their title is edited. The caller's trigger limits the target branches to `main`/`master`. It:
+Runs for open pull requests from `develop` (see `source-branch`) titled `release x.y.z`, when they are opened, reopened, get new commits (`synchronize`), or their title is edited. The caller's trigger limits the target branches to `main`/`master`. It:
 
 1. bumps the version in every `pyproject.toml` (+ `uv.lock`), `package.json` (+ `package-lock.json`), Sphinx `conf.py` in a `doc`/`docs` directory (`release` gets `x.y.z`; `version` gets `x.y` when it held a short version, else `x.y.z`) and `CITATION.cff` (`version`, and `date-released` set to today);
 2. collects the issues of this release: the milestone `x.y.z`, the issues closed by the PRs merged into `develop` that are part of this release, and issue numbers in their branch names (`feature/123_foo`);
 3. prepends a `x.y.z (DD-MM-YYYY)` section to the changelog, grouped as below, and commits it to the PR branch;
 4. posts the list as a PR comment, with the merged PRs that have no linked issue.
+
+**Redrafting.** When the changelog already has a section for `x.y.z` as its newest section, a later run replaces that section (with today's date) instead of adding a second one, so issues added after the first draft end up in the changelog. Edits made by hand in that section are lost; make them after the last run, or in the issue titles. A section for `x.y.z` below a newer one is a released version and is left alone, with a warning. The changelog follows along by itself when a PR is merged into `develop` (a new commit on the release PR). For issues only added to the milestone, re-run the last *Changelog draft* run from the PR's **Checks** tab (*Re-run all jobs*): the issues are looked up again on every run. With a `RELEASE_TOKEN`, the release commit triggers one more run, which finds nothing to change.
 
 Each issue is listed once, in the first category it matches. Empty categories are left out. Issues of type `Deploy` are administrative and never listed; sub-issues of a `Deploy` issue are listed without it as their parent.
 

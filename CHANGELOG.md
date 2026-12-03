@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.5.0 (2026-12-03)
+
+- `changelog-draft.yml`: a later run replaces the section of the release version, when it is the newest section, instead of leaving the changelog alone, so issues added after the first draft are listed. The caller template also runs on new commits on the release PR (`synchronize`) and uses `@v2`; add `synchronize` to existing callers to redraft automatically, or re-run the workflow from the PR.
+
 ## 2.4.2 (2026-12-02)
 
 - `dependency-track.yml`: with `frontend-scope: bundle`, webpack 4 frontends record the npm packages in their bundle. Webpack 4 stats have no `nameForCondition`, so only files copied out of `node_modules` were found (geoportaal: 5 of 56 packages); the module's `identifier` is now used as fallback. Webpack 5 and Vite are unchanged.
