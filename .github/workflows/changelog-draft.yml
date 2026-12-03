@@ -6,7 +6,7 @@ name: Changelog draft
 #     the Sphinx docs' conf.py (version, release) and CITATION.cff (version, date-released)
 #  2. prepends a "x.y.z (DD-MM-YYYY)" section to the changelog, with the issues resolved in this
 #     release grouped as 💥 Breaking changes / 🔒 Security / 🐛 Bugs / ✨ Features /
-#     🧹 Other
+#     🧹 Other; on a later run (new commits on the PR, or a re-run) that section is redrafted
 #  3. commits that to the PR branch and posts (or updates) the list as a PR comment
 #
 # Issues are collected from:
@@ -448,7 +448,13 @@ jobs:
               const lines = fs.readFileSync(file, 'utf8').split('\n');
               const style = headingStyle(file, lines);
               const headings = lines.map((_, i) => i).filter((i) => headingVersion(lines, i, style));
-              if (headings.some((i) => headingVersion(lines, i, style) === version)) continue;
+              // A section for this version written by an earlier run is redrafted, so issues added
+              // since then are listed. Only the newest section: an older one is a released version.
+              const existing = headings.find((i) => headingVersion(lines, i, style) === version);
+              if (existing !== undefined && existing !== headings[0]) {
+                core.warning(`${file}: ${version} is not the newest section, left alone.`);
+                continue;
+              }
 
               const heading = `${version} (${date})`;
               let insertAt = 0;
@@ -473,7 +479,11 @@ jobs:
                 block = [heading, underline.repeat(heading.length), '', ...(rst ? renderSections(sortedGroups, null, true) : sections), ''];
               }
 
-              lines.splice(insertAt, 0, ...block);
+              // Replace the existing section up to the next heading, or insert a new one.
+              const before = lines.join('\n');
+              const removeCount = existing === undefined ? 0 : (headings[1] ?? lines.length) - existing;
+              lines.splice(insertAt, removeCount, ...block);
+              if (lines.join('\n') === before) continue;
               fs.writeFileSync(file, lines.join('\n'));
               updatedChangelogs.push(file);
             }
@@ -503,7 +513,7 @@ jobs:
             }
             comment.push(
               `**Version bumped in:** ${bumped.length ? bumped.map((f) => `\`${f}\``).join(', ') : '_no version files found_'}`,
-              `**Changelog updated:** ${updatedChangelogs.length ? updatedChangelogs.map((f) => `\`${f}\``).join(', ') : `_none (no changelog found or ${version} already present)_`}`,
+              `**Changelog updated:** ${updatedChangelogs.length ? updatedChangelogs.map((f) => `\`${f}\``).join(', ') : `_none (no changelog found, or unchanged)_`}`,
             );
             fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'release-comment.md'), comment.join('\n'));
 

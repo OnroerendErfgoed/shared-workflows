@@ -2,19 +2,21 @@
 #
 # When a PR from develop into main/master titled "release x.y.z" is opened (or its title is
 # edited), the version is bumped and a changelog section, grouped by 💥 Breaking changes /
-# 🐛 Bugs / ✨ Features / 🧹 Other, is committed to the PR branch.
+# 🔒 Security / 🐛 Bugs / ✨ Features / 🧹 Other, is committed to the PR branch.
+# New commits on the PR (a PR merged into develop) redraft that section; for issues added to
+# the milestone afterwards, re-run the last "Changelog draft" run from the PR's Checks tab.
 name: Changelog draft
 
 on:
   pull_request:
-    types: [opened, reopened, edited]
+    types: [opened, reopened, edited, synchronize]
     branches: [main, master]
 
 permissions: {}
 
 jobs:
   changelog-draft:
-    uses: OnroerendErfgoed/shared-workflows/.github/workflows/changelog-draft.yml@v1
+    uses: OnroerendErfgoed/shared-workflows/.github/workflows/changelog-draft.yml@v2
     permissions:
       contents: write
       issues: read
