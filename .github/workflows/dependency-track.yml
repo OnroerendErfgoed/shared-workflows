@@ -723,7 +723,9 @@ jobs:
             if (stats.hasErrors()) throw new Error(stats.toString('errors-only'));
             const json = stats.toJson({ all: false, modules: true, nestedModules: true, assets: true, cachedAssets: true });
             const walk = (mods) => (mods || []).forEach((m) => {
-              if (m.nameForCondition) files.add(m.nameForCondition);
+              // webpack 4 stats have no nameForCondition; the resource is the last part of identifier (loaders!resource).
+              const file = m.nameForCondition || (m.identifier && m.identifier.split('!').pop());
+              if (file) files.add(file);
               walk(m.modules);
             });
             walk(json.modules);

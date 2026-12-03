@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.2 (2026-12-02)
+
+- `dependency-track.yml`: with `frontend-scope: bundle`, webpack 4 frontends record the npm packages in their bundle. Webpack 4 stats have no `nameForCondition`, so only files copied out of `node_modules` were found (geoportaal: 5 of 56 packages); the module's `identifier` is now used as fallback. Webpack 5 and Vite are unchanged.
+
 ## 2.4.1 (2026-12-02)
 
 - `dependency-track.yml`: the caller template no longer passes `sentry-tooling-dsn`; failed scans go to the regular `sentry-dsn` (the `dependency-track` project). The optional secret stays, for whoever wants a separate project.
