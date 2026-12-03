@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.6.0 (2026-12-03)
+
+- `changelog-draft.yml`: a release section edited by hand is no longer redrafted. When the last commit that changed the changelog on the PR branch is not the workflow's release commit, the section is kept and the PR comment says so; delete the section to redraft it.
+- `changelog-draft.yml`: 🔒 Security is shown as the last category of a release section. An issue labelled `bug` and `security` is still listed under Security.
+- `release-draft.yml`: the 🔒 Security category line becomes a `###` heading in the release notes, like the other categories.
+
 ## 2.5.0 (2026-12-03)
 
 - `changelog-draft.yml`: a later run replaces the section of the release version, when it is the newest section, instead of leaving the changelog alone, so issues added after the first draft are listed. The caller template also runs on new commits on the release PR (`synchronize`) and uses `@v2`; add `synchronize` to existing callers to redraft automatically, or re-run the workflow from the PR.

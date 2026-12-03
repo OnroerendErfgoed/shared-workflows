@@ -114,7 +114,7 @@ jobs:
             };
 
             // Category titles written by changelog-draft.yml; shown as headings in the release notes.
-            const CATEGORY_TITLES = ['💥 Breaking changes', '🐛 Bugs', '✨ Features', '🧹 Other'];
+            const CATEGORY_TITLES = ['💥 Breaking changes', '🐛 Bugs', '✨ Features', '🧹 Other', '🔒 Security'];
 
             const pr = context.payload.pull_request;
             const { owner, repo } = context.repo;

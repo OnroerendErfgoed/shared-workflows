@@ -17,6 +17,10 @@ const CHANGELOG = [
   '',
   '- Fout bij opslaan (#11)',
   '',
+  '🔒 Security',
+  '',
+  '- XSS in zoekveld (#18)',
+  '',
   '1.2.0 (01-06-2026)',
   '------------------',
   '',
@@ -44,6 +48,10 @@ test('creates a draft release from a nested changelog with category headings', a
     '### 🐛 Bugs',
     '',
     '- Fout bij opslaan (#11)',
+    '',
+    '### 🔒 Security',
+    '',
+    '- XSS in zoekveld (#18)',
   ].join('\n'));
   assert.deepEqual(outputs, {
     version: '1.3.0',
