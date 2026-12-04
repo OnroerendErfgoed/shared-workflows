@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.1 (2026-12-04)
+
+- `dependency-track.yml`: installs the latest uv instead of the version the project asks for, so a project that pins an old uv no longer fails on `uv run --no-project` while reading the app version (#39).
+
 ## 2.6.0 (2026-12-03)
 
 - `changelog-draft.yml`: a release section edited by hand is no longer redrafted. When the last commit that changed the changelog on the PR branch is not the workflow's release commit, the section is kept and the PR comment says so; delete the section to redraft it.
