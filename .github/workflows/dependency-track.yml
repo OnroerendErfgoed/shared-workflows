@@ -763,7 +763,9 @@ jobs:
           done
 
       # One CycloneDX SBOM for all frontends: the packages each build shipped, or the npm
-      # components syft found in the lockfile.
+      # components syft found in the lockfile. The packages a frontend's package.json declares
+      # (dependencies, devDependencies) are its direct dependencies: the root's dependsOn, from
+      # which Dependency-Track shows direct and transitive apart (the uv backends have that already).
       - name: Frontend SBOM
         id: frontend-sbom
         if: inputs.frontend-directories != ''
@@ -783,9 +785,12 @@ jobs:
             };
 
             const components = new Map();
+            const declared = new Set();
             const lines = fs.readFileSync(`${process.env.WORK}/index.tsv`, 'utf8').split('\n').filter(Boolean);
             for (const line of lines) {
               const [dir, source, file] = line.split('\t');
+              const pkg = JSON.parse(fs.readFileSync(`${dir}/package.json`, 'utf8'));
+              for (const name of Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })) declared.add(name);
               const data = JSON.parse(fs.readFileSync(file, 'utf8'));
               const packages = source === 'bundle'
                 ? data
@@ -798,6 +803,8 @@ jobs:
             }
 
             const project = process.env.PROJECT;
+            const root = `${project}-frontend`;
+            const direct = [...components.values()].filter((c) => declared.has(c.name)).map((c) => c.purl).sort();
             const bom = {
               bomFormat: 'CycloneDX',
               specVersion: '1.5',
@@ -805,12 +812,13 @@ jobs:
               version: 1,
               metadata: {
                 timestamp: new Date().toISOString(),
-                component: { type: 'application', name: `${project}-frontend`, version: process.env.VERSION },
+                component: { type: 'application', 'bom-ref': root, name: root, version: process.env.VERSION },
               },
               components: [...components.values()].sort((a, b) => a.purl.localeCompare(b.purl)),
+              dependencies: [{ ref: root, dependsOn: direct }],
             };
             fs.writeFileSync(`${process.env.RUNNER_TEMP}/frontend.bom.json`, JSON.stringify(bom));
-            console.log(`Frontend SBOM: ${bom.components.length} components`);
+            console.log(`Frontend SBOM: ${bom.components.length} components, ${direct.length} direct (declared in package.json)`);
 
       - name: Dependency-Track session
         id: dt-session
