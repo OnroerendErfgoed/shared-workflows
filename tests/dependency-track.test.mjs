@@ -385,6 +385,9 @@ async function frontendSbom(files, index) {
 
 test('combines the frontends into one SBOM: build packages and lockfile components', async () => {
   const { failures, bom } = await frontendSbom({
+    // What each frontend declares: its direct dependencies (vite is declared but not shipped)
+    'frontend/package.json': JSON.stringify({ dependencies: { vue: '^3.5.0', '@OnroerendErfgoed/pyoes': '0.26' }, devDependencies: { vite: '^7.0.0' } }),
+    'legacy/apps/package.json': JSON.stringify({ dependencies: { jquery: '2.2.4' } }),
     'frontends/1.bundled.json': JSON.stringify([
       { name: 'vue', version: '3.5.39' },
       { name: '@OnroerendErfgoed/pyoes', version: '0.26.2' },
@@ -402,7 +405,7 @@ test('combines the frontends into one SBOM: build packages and lockfile componen
   ]);
   assert.deepEqual(failures, []);
   assert.equal(bom.bomFormat, 'CycloneDX');
-  assert.deepEqual(bom.metadata.component, { type: 'application', name: 'demo-frontend', version: '1.4.2' });
+  assert.deepEqual(bom.metadata.component, { type: 'application', 'bom-ref': 'demo-frontend', name: 'demo-frontend', version: '1.4.2' });
   assert.deepEqual(bom.components.map((c) => c.purl), [
     'pkg:npm/%40aurelia/binding@1.0.0',
     'pkg:npm/%40OnroerendErfgoed/pyoes@0.26.2',
@@ -412,6 +415,12 @@ test('combines the frontends into one SBOM: build packages and lockfile componen
   const pyoes = bom.components[1];
   assert.deepEqual(pyoes, { type: 'library', 'bom-ref': pyoes.purl, name: '@OnroerendErfgoed/pyoes', version: '0.26.2', purl: pyoes.purl });
   assert.equal(bom.components[0].name, '@aurelia/binding');
+  // Direct: declared in a package.json and in the SBOM; @aurelia/binding is only pulled in
+  assert.deepEqual(bom.dependencies, [{ ref: 'demo-frontend', dependsOn: [
+    'pkg:npm/%40OnroerendErfgoed/pyoes@0.26.2',
+    'pkg:npm/jquery@2.2.4',
+    'pkg:npm/vue@3.5.39',
+  ] }]);
 });
 
 // In-memory Dependency-Track: projects { uuid: { name, version, parent?, properties: [] } }.
