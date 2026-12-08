@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.0 (2026-12-08)
+
+- `dependency-track.yml`: the frontend SBOM marks its direct dependencies, so Dependency-Track tells the libraries a frontend declares from the ones they pull in (the uv backend SBOM already did, through `uv export`). The root component gets a `bom-ref`, and its `dependsOn` lists the components whose name a frontend's `package.json` declares (`dependencies`, `devDependencies`). Only the direct edges, not the full graph. Vulnerability analysis is unchanged: every component still counts, transitive ones included (#41).
+
 ## 2.6.1 (2026-12-04)
 
 - `dependency-track.yml`: installs the latest uv instead of the version the project asks for, so a project that pins an old uv no longer fails on `uv run --no-project` while reading the app version (#39).
