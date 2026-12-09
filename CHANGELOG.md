@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.1 (2026-12-09)
+
+- `python-release.yml`: the wheel and the sdist are uploaded one at a time, and a failed upload is retried up to 3 times after a pause (5, 10, 20 seconds) with `--skip-existing`. The internal index answered 503 to the sdist sent straight after the wheel, and twine's own retries come without a pause, so the release failed although the sdist uploaded fine by hand.
+
 ## 2.7.0 (2026-12-08)
 
 - `dependency-track.yml`: the frontend SBOM marks its direct dependencies, so Dependency-Track tells the libraries a frontend declares from the ones they pull in (the uv backend SBOM already did, through `uv export`). The root component gets a `bom-ref`, and its `dependsOn` lists the components whose name a frontend's `package.json` declares (`dependencies`, `devDependencies`). Only the direct edges, not the full graph. Vulnerability analysis is unchanged: every component still counts, transitive ones included (#41).

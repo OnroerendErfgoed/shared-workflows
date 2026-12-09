@@ -183,7 +183,7 @@ Permissions: `contents: write`.
 
 ## `python-release.yml`
 
-Builds the sdist and wheel with `python -m build` (so with the project's own build backend, e.g. hatchling), runs `twine check`, saves both as a workflow artifact, and uploads them with `twine upload -r internal`. Meant for the internal libraries (`oe_utils`, `oe_geoutils`, `pyramid_oeauth`, …): the caller triggers it when the draft release from `release-draft.yml` is published.
+Builds the sdist and wheel with `python -m build` (so with the project's own build backend, e.g. hatchling), runs `twine check`, saves both as a workflow artifact, and uploads them with `twine upload -r internal`. The wheel and the sdist are uploaded one at a time; a failed upload is retried up to 3 times, after 5, 10 and 20 seconds, with `--skip-existing`, because the internal index can answer 503 for a few seconds right after an upload. Meant for the internal libraries (`oe_utils`, `oe_geoutils`, `pyramid_oeauth`, …): the caller triggers it when the draft release from `release-draft.yml` is published.
 
 When it runs for a tag (a `release` event, or started by hand on a tag), the package version must equal the tag without `tag-prefix`, so a release whose `pyproject.toml` wasn't bumped is not uploaded.
 
