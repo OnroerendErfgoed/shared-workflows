@@ -4,7 +4,7 @@ name: Python release
 #  1. builds the sdist and the wheel (python -m build, with the project's own build backend)
 #  2. checks them with twine, and that their version matches the release tag
 #  3. saves both as a workflow artifact
-#  4. uploads both with `twine upload -r internal`
+#  4. uploads both with `twine upload -r internal`, one at a time, retrying after a pause
 #
 # For public PyPI, set `upload: false` and publish the artifact from a job in the caller
 # (see templates/python-release-pypi.yml): PyPI's trusted publishing doesn't work from
@@ -183,8 +183,26 @@ jobs:
             printf '[distutils]\nindex-servers =\n    internal\n\n[internal]\nrepository = %s\nusername = %s\npassword = %s\n' \
               "$PYPI_URL" "$PYPI_USERNAME" "$PYPI_PASSWORD" > "$PYPIRC"
           )
-          # shellcheck disable=SC2086 # SKIP_EXISTING is empty or a single flag
-          twine upload --non-interactive --config-file "$PYPIRC" -r internal $SKIP_EXISTING "$DIST_DIR"/*.whl "$DIST_DIR"/*.tar.gz
+          # One file at a time, with a pause between attempts: right after an upload the internal
+          # index can answer 503 for a few seconds, and twine's own retries come without a pause.
+          # Retries pass --skip-existing, in case the server stored the file before it failed.
+          delays=(5 10 20)
+          for file in "$DIST_DIR"/*.whl "$DIST_DIR"/*.tar.gz; do
+            attempt=1
+            skip="$SKIP_EXISTING"
+            # shellcheck disable=SC2086 # skip is empty or a single flag
+            until twine upload --non-interactive --config-file "$PYPIRC" -r internal $skip "$file"; do
+              if [ "$attempt" -gt "${#delays[@]}" ]; then
+                echo "::error::Upload of $(basename "$file") failed after $attempt attempts"
+                exit 1
+              fi
+              delay=${delays[$((attempt - 1))]}
+              echo "::warning::Upload of $(basename "$file") failed (attempt $attempt); retrying in ${delay}s"
+              sleep "$delay"
+              attempt=$((attempt + 1))
+              skip=--skip-existing
+            done
+          done
 
       # Self-hosted runners keep their disk between jobs.
       - name: Clean up
