@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.2 (2026-12-10)
+
+- `dependency-track.yml`: frontends on yarn 2+ install on the self-hosted runners. Yarn 2+ ignores `HTTP(S)_PROXY`, so it connected straight to the registries and the firewall refused it (`ECONNREFUSED`); the runner's proxy is now passed as `YARN_HTTP_PROXY` / `YARN_HTTPS_PROXY`. Yarn 2+ also ignores the temporary `.npmrc`, so the GitHub Packages and npm tokens are given to it in the `.yarnrc.yml` of a throwaway home (`npmScopes`, `npmRegistries`), still as `${...}` references. Yarn 1, pnpm and npm are unchanged.
+
 ## 2.7.1 (2026-12-09)
 
 - `python-release.yml`: the wheel and the sdist are uploaded one at a time, and a failed upload is retried up to 3 times after a pause (5, 10, 20 seconds) with `--skip-existing`. The internal index answered 503 to the sdist sent straight after the wheel, and twine's own retries come without a pause, so the release failed although the sdist uploaded fine by hand.
