@@ -590,6 +590,13 @@ jobs:
           export PATH="$WORK/bin:$PATH"
           root=$PWD
 
+          # Yarn 2+ ignores HTTP(S)_PROXY and only reads its own setting; self-hosted runners need
+          # the proxy, so hand the runner's proxy to it.
+          http_proxy_url=${HTTP_PROXY:-${http_proxy:-}}
+          https_proxy_url=${HTTPS_PROXY:-${https_proxy:-}}
+          if [ -n "$http_proxy_url" ]; then export YARN_HTTP_PROXY="${YARN_HTTP_PROXY:-$http_proxy_url}"; fi
+          if [ -n "$https_proxy_url" ]; then export YARN_HTTPS_PROXY="${YARN_HTTPS_PROXY:-$https_proxy_url}"; fi
+
           lockfile_sbom() { # dir lockfile index reason
             echo "$4: using the whole $2"
             "$SYFT" scan "file:$1/$2" -o "cyclonedx-json=$WORK/$3.json" > /dev/null
@@ -645,7 +652,29 @@ jobs:
               pnpm) pnpm install --frozen-lockfile ;;
               yarn)
                 if yarn --version | grep -q '^1\.'; then yarn install --frozen-lockfile --non-interactive
-                else yarn install --immutable; fi
+                else
+                  # Yarn 2+ ignores .npmrc: give it the same registry settings in the .yarnrc.yml
+                  # of a throwaway home, also referring to the tokens as ${...}. Corepack keeps
+                  # using the real home's cache.
+                  yarn_home=$WORK/yarn-home
+                  rm -rf "$yarn_home" && mkdir -p "$yarn_home"
+                  registries=
+                  # shellcheck disable=SC2016
+                  if [ "$GITHUB_PACKAGES" = true ]; then
+                    printf 'npmScopes:\n  OnroerendErfgoed:\n    npmRegistryServer: "https://npm.pkg.github.com"\n' >> "$yarn_home/.yarnrc.yml"
+                    registries+=$'  "https://npm.pkg.github.com":\n    npmAuthToken: "${GITHUB_PACKAGES_TOKEN}"\n'
+                  fi
+                  # shellcheck disable=SC2016
+                  if [ -n "$NPM_TOKEN" ]; then
+                    registries+=$'  "https://registry.npmjs.org":\n    npmAuthToken: "${NPM_TOKEN}"\n'
+                  fi
+                  if [ -n "$registries" ]; then
+                    printf 'npmRegistries:\n%s' "$registries" >> "$yarn_home/.yarnrc.yml"
+                  fi
+                  corepack_home=${COREPACK_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/node/corepack}
+                  HOME=$yarn_home COREPACK_HOME=$corepack_home yarn install --immutable
+                  rm -rf "$yarn_home"
+                fi
                 ;;
               npm) npm ci ;;
             esac
