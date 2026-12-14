@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.3 (2026-12-14)
+
+- `python-tests.yml`: the "Wait for services" step checks postgres over TCP (`pg_isready -h 127.0.0.1`). On first start the postgres/postgis image runs its init scripts (`CREATE DATABASE`, `CREATE EXTENSION postgis`) on a temporary server that only listens on the Unix socket, so the old check passed during the init, and a `db-setup-command` that ran `pg_terminate_backend` could kill the init and stop the container. The step also fails right away, with the container's log, when the postgres container has stopped, instead of a later step failing with `cannot exec in a stopped state`.
+
 ## 2.7.2 (2026-12-10)
 
 - `dependency-track.yml`: frontends on yarn 2+ install on the self-hosted runners. Yarn 2+ ignores `HTTP(S)_PROXY`, so it connected straight to the registries and the firewall refused it (`ECONNREFUSED`); the runner's proxy is now passed as `YARN_HTTP_PROXY` / `YARN_HTTPS_PROXY`. Yarn 2+ also ignores the temporary `.npmrc`, so the GitHub Packages and npm tokens are given to it in the `.yarnrc.yml` of a throwaway home (`npmScopes`, `npmRegistries`), still as `${...}` references. Yarn 1, pnpm and npm are unchanged.

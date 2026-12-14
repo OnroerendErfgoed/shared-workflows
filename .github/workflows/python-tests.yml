@@ -254,8 +254,20 @@ jobs:
         run: |
           healthy() {
             local ok=0
-            if [ -n "$PG_CONTAINER" ] && ! docker exec "$PG_CONTAINER" pg_isready -U postgres > /dev/null; then
-              echo "postgres is not ready"; ok=1
+            if [ -n "$PG_CONTAINER" ]; then
+              # A container that stopped during its init won't come back: fail now, with its log,
+              # instead of in a later step with "cannot exec in a stopped state".
+              if [ "$(docker inspect -f '{{.State.Running}}' "$PG_CONTAINER")" != "true" ]; then
+                docker logs --tail 50 "$PG_CONTAINER"
+                echo "::error::postgres container stopped during startup"
+                exit 1
+              fi
+              # Over TCP: on first start the image runs its init scripts (CREATE DATABASE,
+              # CREATE EXTENSION postgis) on a temporary server that only listens on the Unix
+              # socket. The real server, the one that listens on TCP, starts after them.
+              if ! docker exec "$PG_CONTAINER" pg_isready -h 127.0.0.1 -U postgres > /dev/null; then
+                echo "postgres is not ready"; ok=1
+              fi
             fi
             if [ -n "$REDIS_CONTAINER" ] && ! docker exec "$REDIS_CONTAINER" redis-cli ping > /dev/null; then
               echo "redis is not ready"; ok=1
