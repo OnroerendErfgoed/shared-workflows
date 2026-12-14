@@ -499,7 +499,7 @@ jobs:
           ref: ${{ matrix.target.checkout }}
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         id: setup-uv
         with:
           version: latest
@@ -555,7 +555,7 @@ jobs:
         with:
           node-version: ${{ inputs.node-version }}
 
-      - uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         if: inputs.frontend-directories != ''
         id: syft
 
