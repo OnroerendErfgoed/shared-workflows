@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.8.0 (2026-12-18)
+
+- `dependency-track.yml`: `sbom-source: none` for a project without a Python backend, such as a Nuxt site (campagnewebsite). The Backend SBOM step is skipped instead of failing on the missing `uv.lock` (which sent every run to Sentry as a failed scan), only `<project>-frontend` is uploaded, and the app version comes from `package.json` (in `backend-directory`, else the first frontend directory) when there is no `pyproject.toml`. It needs `frontend-directories`, and fails with an error without them. For a Node app that runs on the server, use `frontend-scope: lockfile`: the server has its whole `node_modules`, not just what a browser bundle ships (#46).
+
 ## 2.7.3 (2026-12-14)
 
 - `python-tests.yml`: the "Wait for services" step checks postgres over TCP (`pg_isready -h 127.0.0.1`). On first start the postgres/postgis image runs its init scripts (`CREATE DATABASE`, `CREATE EXTENSION postgis`) on a temporary server that only listens on the Unix socket, so the old check passed during the init, and a `db-setup-command` that ran `pg_terminate_backend` could kill the init and stop the container. The step also fails right away, with the container's log, when the postgres container has stopped, instead of a later step failing with `cannot exec in a stopped state`.
