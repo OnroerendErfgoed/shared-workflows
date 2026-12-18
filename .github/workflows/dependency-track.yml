@@ -1,7 +1,8 @@
 name: Dependency-Track
 
-# Reusable workflow: generates CycloneDX SBOMs of a project's backend (Python, uv) and optional
-# frontends (Vue with Vite, Aurelia with webpack; pnpm, yarn or npm), uploads them to
+# Reusable workflow: generates CycloneDX SBOMs of a project's backend (Python, uv; optional with
+# sbom-source none) and frontends (Vue with Vite, Aurelia with webpack, others from their lockfile;
+# pnpm, yarn or npm), uploads them to
 # Dependency-Track and scores every finding with the OE risk formula:
 #
 #   Risicoscore = Impact x (CVSS weight + Exploitability + Exposure)
@@ -94,7 +95,7 @@ on:
         type: string
         default: .
       sbom-source:
-        description: "Where the backend SBOM comes from: uv (uv.lock) or requirements (requirements-file)."
+        description: "Where the backend SBOM comes from: uv (uv.lock), requirements (requirements-file), or none for a project without a Python backend (needs frontend-directories)."
         type: string
         default: uv
       requirements-file:
@@ -516,6 +517,17 @@ jobs:
           d = tomllib.load(open("pyproject.toml", "rb"))
           print(d.get("project", {}).get("version") or d.get("tool", {}).get("poetry", {}).get("version") or "")')
           fi
+          # No Python backend (sbom-source none): the version in package.json, here or in the
+          # first frontend directory.
+          if [ -z "$version" ]; then
+            first_frontend=$(echo "${FRONTEND_DIRS//,/ }" | awk '{print $1}')
+            for pkg in package.json "$GITHUB_WORKSPACE/${first_frontend%/}/package.json"; do
+              if [ -f "$pkg" ]; then
+                version=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("version") or "")' "$pkg")
+                [ -n "$version" ] && break
+              fi
+            done
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Project: $PROJECT $ENVIRONMENT, app version ${version:-unknown}"
 
@@ -535,6 +547,14 @@ jobs:
               fi
               uv export --format cyclonedx1.5 --frozen --no-dev -o "$BOM"
               ;;
+            none)
+              if [ -z "$FRONTEND_DIRS" ]; then
+                echo "::error::sbom-source none needs frontend-directories: there is nothing to scan"
+                exit 1
+              fi
+              echo "No Python backend (sbom-source none): only the frontends are scanned"
+              exit 0
+              ;;
             requirements)
               if [ ! -f "$REQUIREMENTS_FILE" ]; then
                 echo "::error::No $REQUIREMENTS_FILE in $PWD (set backend-directory or requirements-file)"
@@ -543,7 +563,7 @@ jobs:
               uvx --from cyclonedx-bom==7.5.0 cyclonedx-py requirements "$REQUIREMENTS_FILE" --of JSON -o "$BOM"
               ;;
             *)
-              echo "::error::Unknown sbom-source '$SBOM_SOURCE' (expected uv or requirements)"
+              echo "::error::Unknown sbom-source '$SBOM_SOURCE' (expected uv, requirements or none)"
               exit 1
               ;;
           esac
@@ -971,9 +991,11 @@ jobs:
               body += json.dumps(bom).encode() + f"\r\n--{boundary}--\r\n".encode()
               return call("POST", "/v1/bom", body, f"multipart/form-data; boundary={boundary}")["token"]
 
-          parts = [("backend", f"{temp}/backend.bom.json")]
-          if os.path.exists(f"{temp}/frontend.bom.json"):
-              parts.append(("frontend", f"{temp}/frontend.bom.json"))
+          # sbom-source none: no backend SBOM, the frontend alone
+          parts = [(label, f"{temp}/{label}.bom.json") for label in ("backend", "frontend")
+                   if os.path.exists(f"{temp}/{label}.bom.json")]
+          if not parts:
+              sys.exit("::error::No SBOM to upload")
           tokens = {label: upload(f"{project}-{label}", f) for label, f in parts}
 
           deadline = time.time() + 15 * 60
